@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Solar System with Recording</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      background: radial-gradient(circle, #0f0c29, #302b63, #24243e);
+      position: relative;
+      font-family: 'Arial', sans-serif;
+    }
+    canvas {
+      display: block;
+    }
+    .controls {
+      position: absolute;
+      top: 20px;
+      width: 320px;
+      max-width: 90%;
+      text-align: center;
+      background: rgba(0,0,0,0.7);
+      padding: 15px;
+      border-radius: 10px;
+      color: #fff;
+      z-index: 10;
+      backdrop-filter: blur(5px);
+      box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+    }
+    button {
+      background: linear-gradient(to right, #4facfe, #00f2fe);
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 5px;
+      cursor: pointer;
+      margin: 5px;
+      font-weight: bold;
+      transition: all 0.3s ease;
+    }
+    button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+    }
+    #recordStatus {
+      margin-top: 10px;
+      font-size: 0.9em;
+      color: #aaa;
+    }
+    #recordingTime {
+      display: none;
+      margin-top: 5px;
+    }
+    .recording-indicator {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      width: 12px;
+      height: 12px;
+      background: red;
+      border-radius: 50%;
+      animation: pulse 1s infinite;
+      display: none;
+    }
+    .revolution-counters {
+      position: absolute;
+      top: 80px;
+      right: 20px;
+      color: white;
+      background: rgba(0,0,0,0.7);
+      padding: 10px;
+      border-radius: 5px;
+      font-size: 0.8em;
+      z-index: 10;
+    }
+    @keyframes pulse {
+      0% { opacity: 1; }
+      50% { opacity: 0.3; }
+      100% { opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+<div class="controls">
+  <label>Orbital Speed: <span id="speedLabel">1x</span></label>
+  <input type="range" id="speedSlider" min="1" max="1000" value="1">
+  <div>
+    <button id="recordBtn">Start Recording</button>
+    <button id="screenshotBtn">Take Screenshot</button>
+  </div>
+  <div id="recordStatus">Ready to record</div>
+  <div id="recordingTime">Recording: 00:00</div>
+</div>
+
+<div class="revolution-counters" id="revolutionCounters"></div>
+<div class="recording-indicator" id="recordingIndicator"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.154.0/build/three.min.js"></script>
+<script>
+  // Configuration
+  const config = {
+    planetSpeeds: {
+      Mercury: 4.15,    // 88 Earth days to orbit
+      Venus: 1.62,      // 225 Earth days
+      Earth: 1.0,       // 365 Earth days
+      Mars: 0.53,       // 687 Earth days
+      Jupiter: 0.084,   // 12 Earth years
+      Saturn: 0.034,    // 29 Earth years
+      Uranus: 0.012,    // 84 Earth years
+      Neptune: 0.0061   // 165 Earth years
+    },
+    baseSpeed: 0.000274, // Earth completes orbit in ~36500 frames at 60fps (1x = 365 days)
+    starCount: 5000
+  };
+
+  // Scene setup
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 1000);
+  camera.position.set(0, 60, 140);
+  camera.lookAt(0, 0, 0);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  document.body.appendChild(renderer.domElement);
+
+  // Add starfield background
+  const addStars = () => {
+    const starGeometry = new THREE.BufferGeometry();
+    const starMaterial = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.2,
+      transparent: true
+    });
+
+    const starVertices = [];
+    for (let i = 0; i < config.starCount; i++) {
+      const x = (Math.random() - 0.5) * 2000;
+      const y = (Math.random() - 0.5) * 2000;
+      const z = (Math.random() - 0.5) * 2000;
+      starVertices.push(x, y, z);
+    }
+
+    starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3));
+    const stars = new THREE.Points(starGeometry, starMaterial);
+    scene.add(stars);
+    return stars;
+  };
+
+  const stars = addStars();
+
+  // Create sun
+  const sun = new THREE.Mesh(
+    new THREE.SphereGeometry(8, 32, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffff00 })
+  );
+  scene.add(sun);
+
+  // Planet data
+  const planetData = [
+    { name: 'Mercury', radius: 1.2, distance: 15, color: 0x909090 },
+    { name: 'Venus', radius: 1.8, distance: 22, color: 0xeebb88 },
+    { name: 'Earth', radius: 2.0, distance: 30, color: 0x3399ff },
+    { name: 'Mars', radius: 1.6, distance: 38, color: 0xff3300 },
+    { name: 'Jupiter', radius: 4.5, distance: 50, color: 0xffddaa },
+    { name: 'Saturn', radius: 4.0, distance: 62, color: 0xffcc66, ring: true },
+    { name: 'Uranus', radius: 3.0, distance: 74, color: 0x99ffff },
+    { name: 'Neptune', radius: 3.0, distance: 84, color: 0x6666ff }
+  ];
+
+  const planets = [];
+  const revolutionCounts = {};
+  let speedMultiplier = 1;
+
+  // Create revolution counters display
+  const revolutionCountersEl = document.getElementById('revolutionCounters');
+  function updateRevolutionCounters() {
+    let html = '<b>Revolutions:</b><br>';
+    planetData.forEach(data => {
+      html += `${data.name}: ${revolutionCounts[data.name] || 0}<br>`;
+    });
+    revolutionCountersEl.innerHTML = html;
+  }
+
+  // Create planets
+  planetData.forEach(data => {
+    const speed = config.baseSpeed * config.planetSpeeds[data.name];
+    revolutionCounts[data.name] = 0;
+    
+    const planet = new THREE.Mesh(
+      new THREE.SphereGeometry(data.radius, 32, 32),
+      new THREE.MeshStandardMaterial({ 
+        color: data.color,
+        roughness: 0.8,
+        metalness: 0.1
+      })
+    );
+    
+    planet.userData = {
+      angle: Math.random() * Math.PI * 2,
+      distance: data.distance,
+      baseSpeed: speed,
+      name: data.name
+    };
+    scene.add(planet);
+    planets.push(planet);
+
+    // Create orbit path
+    const orbitPath = new THREE.Mesh(
+      new THREE.RingGeometry(data.distance - 0.2, data.distance + 0.2, 128),
+      new THREE.MeshBasicMaterial({ 
+        color: 0xaaaaaa,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.3
+      })
+    );
+    orbitPath.rotation.x = Math.PI / 2;
+    scene.add(orbitPath);
+
+    // Add rings for Saturn
+    if (data.ring) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(data.radius + 1, data.radius + 2.5, 64),
+        new THREE.MeshStandardMaterial({ 
+          color: 0xffffff,
+          side: THREE.DoubleSide,
+          roughness: 1,
+          metalness: 0
+        })
+      );
+      ring.rotation.x = Math.PI / 2;
+      planet.add(ring);
+    }
+
+    // Add moon to Earth
+    if (data.name === 'Earth') {
+      const moon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.5, 16, 16),
+        new THREE.MeshStandardMaterial({ 
+          color: 0xcccccc,
+          roughness: 0.8
+        })
+      );
+      moon.userData = { 
+        angle: 0, 
+        distance: 4, 
+        speed: speed * 13.37 // Moon orbits Earth ~27.3 days
+      };
+      planet.add(moon);
+      planet.userData.moon = moon;
+    }
+  });
+
+  // Lighting
+  scene.add(new THREE.AmbientLight(0x333333));
+  const light = new THREE.PointLight(0xffffff, 2, 200);
+  light.position.copy(sun.position);
+  scene.add(light);
+
+  // Animation loop
+  function animate() {
+    requestAnimationFrame(animate);
+
+    planets.forEach(p => {
+      const prevAngle = p.userData.angle;
+      p.userData.angle += p.userData.baseSpeed * speedMultiplier;
+      
+      // Check for completed revolution
+      if (Math.floor(prevAngle / (Math.PI * 2)) < Math.floor(p.userData.angle / (Math.PI * 2))) {
+        revolutionCounts[p.userData.name]++;
+        updateRevolutionCounters();
+      }
+      
+      p.position.x = Math.cos(p.userData.angle) * p.userData.distance;
+      p.position.z = Math.sin(p.userData.angle) * p.userData.distance;
+
+      if (p.userData.moon) {
+        const m = p.userData.moon;
+        m.userData.angle += m.userData.speed * speedMultiplier;
+        m.position.set(
+          Math.cos(m.userData.angle) * m.userData.distance,
+          0,
+          Math.sin(m.userData.angle) * m.userData.distance
+        );
+      }
+    });
+
+    stars.rotation.y += 0.0001 * speedMultiplier;
+    renderer.render(scene, camera);
+  }
+
+  animate();
+
+  // Speed control
+  const slider = document.getElementById('speedSlider');
+  const speedLabel = document.getElementById('speedLabel');
+  slider.addEventListener('input', () => {
+    speedMultiplier = parseInt(slider.value);
+    speedLabel.textContent = `${speedMultiplier}x`;
+  });
+
+  // Recording setup
+  const recordBtn = document.getElementById('recordBtn');
+  const recordStatus = document.getElementById('recordStatus');
+  const recordingTime = document.getElementById('recordingTime');
+  const recordingIndicator = document.getElementById('recordingIndicator');
+  const screenshotBtn = document.getElementById('screenshotBtn');
+  
+  let mediaRecorder;
+  let recordedChunks = [];
+  let recordingStartTime;
+  let recordingInterval;
+  let isRecording = false;
+
+  recordBtn.addEventListener('click', async () => {
+    if (isRecording) {
+      mediaRecorder.stop();
+      isRecording = false;
+      recordBtn.textContent = 'Start Recording';
+      recordStatus.textContent = 'Recording saved';
+      recordingTime.style.display = 'none';
+      recordingIndicator.style.display = 'none';
+      clearInterval(recordingInterval);
+    } else {
+      try {
+        // Create stream from canvas
+        const stream = renderer.domElement.captureStream(30);
+        
+        // Use more compatible mimeType
+        const options = {
+          mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9') 
+            ? 'video/webm;codecs=vp9' 
+            : 'video/webm'
+        };
+        
+        mediaRecorder = new MediaRecorder(stream, options);
+        
+        mediaRecorder.ondataavailable = e => {
+          if (e.data.size > 0) recordedChunks.push(e.data);
+        };
+
+        mediaRecorder.onstop = () => {
+          const blob = new Blob(recordedChunks, { type: 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `solar-system-${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
+          a.click();
+          recordedChunks = [];
+        };
+
+        mediaRecorder.start(100); // Collect data every 100ms
+        isRecording = true;
+        recordBtn.textContent = 'Stop Recording';
+        recordStatus.textContent = 'Recording...';
+        recordingTime.style.display = 'block';
+        recordingIndicator.style.display = 'block';
+        recordingStartTime = Date.now();
+        
+        recordingInterval = setInterval(() => {
+          const seconds = Math.floor((Date.now() - recordingStartTime) / 1000);
+          const minutes = Math.floor(seconds / 60);
+          const remainingSeconds = seconds % 60;
+          recordingTime.textContent = `Recording: ${minutes.toString().padStart(2, '0')}:${remainingSeconds.toString().padStart(2, '0')}`;
+        }, 1000);
+        
+      } catch (error) {
+        console.error('Recording error:', error);
+        recordStatus.textContent = 'Recording failed - try Chrome browser';
+        isRecording = false;
+      }
+    }
+  });
+
+  // Screenshot functionality
+  screenshotBtn.addEventListener('click', () => {
+    const link = document.createElement('a');
+    link.download = `solar-system-screenshot-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
+    link.href = renderer.domElement.toDataURL('image/png');
+    link.click();
+    recordStatus.textContent = 'Screenshot saved';
+    setTimeout(() => {
+      recordStatus.textContent = 'Ready to record';
+    }, 2000);
+  });
+
+  // Handle window resize
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // Initialize revolution counters
+  updateRevolutionCounters();
+</script>
+</body>
+</html>
